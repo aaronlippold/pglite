@@ -25,6 +25,16 @@ export interface Filesystem {
   syncToFs(relaxedDurability?: boolean): Promise<void>
 
   /**
+   * Housekeeping the filesystem needs between protocol messages that is not a
+   * durability boundary, for example refilling a pool of file handles.
+   * Called after each protocol message that ran with `syncToFs: false`: the
+   * messages of a query, and those of the statements of a transaction. It is
+   * called with the filesystem sync lock held, so it must not call back into
+   * `PGlite.syncToFs()` or run a query.
+   */
+  maintain?(): Promise<void>
+
+  /**
    * Sync the filesystem from any underlying storage.
    */
   initialSyncFs(): Promise<void>

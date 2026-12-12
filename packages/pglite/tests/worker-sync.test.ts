@@ -85,7 +85,11 @@ const concat = (chunks: Uint8Array[]) => {
 
 const NOTICE_SQL = `DO $$ BEGIN RAISE NOTICE 'hello from the notice'; END $$`
 
-describe('syncToFs through PGliteWorker', () => {
+// The leader election of PGliteWorker needs Web Locks, which Node.js has from
+// v24.5. Older runtimes of the test matrix skip these tests.
+const hasWebLocks = typeof globalThis.navigator?.locks?.request === 'function'
+
+describe.skipIf(!hasWebLocks)('syncToFs through PGliteWorker', () => {
   let dir: string
   let w: Awaited<ReturnType<typeof startWorker>>
 
@@ -200,7 +204,7 @@ describe('syncToFs through PGliteWorker', () => {
   })
 })
 
-describe('durability through PGliteWorker', () => {
+describe.skipIf(!hasWebLocks)('durability through PGliteWorker', () => {
   it('has persisted a transaction when it resolves, and the worker is gone', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'pglite-worker-durable-'))
     try {

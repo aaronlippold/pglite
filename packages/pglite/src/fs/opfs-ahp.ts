@@ -123,6 +123,22 @@ export class OpfsAhpFS extends BaseFilesystem {
     }
   }
 
+  /**
+   * Postgres takes a file handle from the pool, synchronously, whenever it
+   * creates a file. The pool is refilled here, between protocol messages, so
+   * that a transaction that creates many files (a schema migration) does not
+   * exhaust it. `syncToFs()` only runs when the transaction has ended. A
+   * single message that creates more files than the pool holds is still out
+   * of reach, as it always was: nothing asynchronous can run inside it.
+   */
+  async maintain() {
+    // Refill only. Trimming a pool that has grown deletes files, and that is
+    // left to `syncToFs()`, where the state is flushed with it.
+    if (this.state.pool.length < this.maintainedPoolSize) {
+      await this.maintainPool()
+    }
+  }
+
   async closeFs(): Promise<void> {
     for (const entry of this.#fssh.values()) {
       entry.sh.close()

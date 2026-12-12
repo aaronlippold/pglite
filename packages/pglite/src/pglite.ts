@@ -1074,6 +1074,8 @@ export class PGlite
     const data = this.execProtocolRawSync(message)
     if (syncToFs) {
       await this.syncToFs()
+    } else {
+      await this.#maintainFs()
     }
     return data
   }
@@ -1105,6 +1107,8 @@ export class PGlite
     }
     if (syncToFs) {
       await this.syncToFs()
+    } else {
+      await this.#maintainFs()
     }
   }
 
@@ -1221,6 +1225,17 @@ export class PGlite
   isInTransaction() {
     const result = this.mod!._IsTransactionBlock()
     return result !== 0
+  }
+
+  /**
+   * Housekeeping of the filesystem that is not a sync (see
+   * `Filesystem.maintain`). It takes the sync mutex, as a sync does the same
+   * housekeeping and the two must not overlap.
+   */
+  async #maintainFs() {
+    const fs = this.fs
+    if (!fs?.maintain) return
+    await this.#fsSyncMutex.runExclusive(() => fs.maintain!())
   }
 
   /**

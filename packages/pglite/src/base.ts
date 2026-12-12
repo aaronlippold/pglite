@@ -134,6 +134,39 @@ export abstract class BasePGlite
   // # Concrete implementations:
 
   /**
+   * A top level query or exec that fails can still have committed work, for
+   * example an exec of `BEGIN; ...; COMMIT; <a statement that fails>`, so it
+   * syncs like one that succeeds. The sync must not hide the error of the
+   * query; a failing filesystem reports again on the next sync. Inside a
+   * transaction nothing syncs, the transaction does when it ends.
+   */
+  async #syncAfterFailure() {
+    if (this.#inTransaction) return
+    await this.syncToFs().catch(() => {})
+  }
+
+  /**
+   * Send the protocol Sync that ends a query or an exec. If the call has
+   * failed, or the Sync itself fails, the filesystem is synced here, as the
+   * sync at the end of the call will not be reached.
+   */
+  async #endProtocol(
+    results: BackendMessage[],
+    options: QueryOptions | undefined,
+    failed: boolean,
+  ) {
+    try {
+      results.push(
+        ...(await this.#execProtocolNoSync(serializeProtocol.sync(), options)),
+      )
+    } catch (e) {
+      await this.#syncAfterFailure()
+      throw e
+    }
+    if (failed) await this.#syncAfterFailure()
+  }
+
+  /**
    * Initialize the array types
    * The oid if the type of an element and the typarray is the oid of the type of the
    * array.
@@ -261,7 +294,8 @@ export abstract class BasePGlite
       this.#log('runQuery', query, params, options)
       await this._handleBlob(options?.blob)
 
-      let results = []
+      let results: BackendMessage[] = []
+      let failed = false
 
       try {
         const parseResults = await this.#execProtocolNoSync(
@@ -307,18 +341,14 @@ export abstract class BasePGlite
           )),
         ]
       } catch (e) {
+        failed = true
         if (e instanceof DatabaseError) {
           const pgError = makePGliteError({ e, options, params, query })
           throw pgError
         }
         throw e
       } finally {
-        results.push(
-          ...(await this.#execProtocolNoSync(
-            serializeProtocol.sync(),
-            options,
-          )),
-        )
+        await this.#endProtocol(results, options, failed)
       }
 
       await this._cleanupBlob()
@@ -345,13 +375,15 @@ export abstract class BasePGlite
       // No params so we can just send the query
       this.#log('runExec', query, options)
       await this._handleBlob(options?.blob)
-      let results = []
+      let results: BackendMessage[] = []
+      let failed = false
       try {
         results = await this.#execProtocolNoSync(
           serializeProtocol.query(query),
           options,
         )
       } catch (e) {
+        failed = true
         if (e instanceof DatabaseError) {
           const pgError = makePGliteError({
             e,
@@ -363,12 +395,7 @@ export abstract class BasePGlite
         }
         throw e
       } finally {
-        results.push(
-          ...(await this.#execProtocolNoSync(
-            serializeProtocol.sync(),
-            options,
-          )),
-        )
+        await this.#endProtocol(results, options, failed)
       }
       this._cleanupBlob()
       if (!this.#inTransaction) {
